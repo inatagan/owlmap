@@ -1,60 +1,115 @@
 import 'package:flutter/material.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart' as latlng;
 import 'package:owlmap/data/markers_repository.dart';
 import 'package:quickalert/quickalert.dart';
 
 class MarkersController extends ChangeNotifier {
   final MarkersRepository _markersRepository = MarkersRepository();
-  Set<Marker> markers = {};
-  late GoogleMapController _mapsController;
-
-  get mapsController => _mapsController;
-
-  onMapCreated(GoogleMapController gmc) async {
-    _mapsController = gmc;
-    // getPosicao();
-  }
+  List<Marker> markers = [];
 
   Future<void> saveMarker(
     double lat,
     double lng,
     String userId,
     String title,
-    String snippet,
-  ) async {
-    await _markersRepository.saveMarker(lat, lng, userId, title, snippet);
+    String snippet, {
+    List<String>? tags,
+  }) async {
+    await _markersRepository.saveMarker(
+      lat,
+      lng,
+      userId,
+      title,
+      snippet,
+      tags: tags,
+    );
+    notifyListeners();
   }
 
-  Future<Set<Marker>> loadUserMarkers(String userId) async {
+  /// Returns raw marker documents from Firestore as List<Map>
+  Future<List<Map<String, dynamic>>> loadUserMarkers(String userId) async {
     return await _markersRepository.loadUserMarkers(userId);
   }
 
-  Future<Set<Marker>> loadAllMarkers(
+  /// Returns a list of flutter_map Marker widgets (used directly in the UI)
+  Future<List<Marker>> loadAllMarkers(
     String userId,
     BuildContext context,
   ) async {
-    final savedMarkers = await _markersRepository.loadAllMarkers(userId);
-    for (var marker in savedMarkers) {
-      markers.add(
-        Marker(
-          markerId: marker.markerId,
-          position: marker.position,
-          infoWindow: marker.infoWindow,
-          icon: await BitmapDescriptor.asset(
-            ImageConfiguration(size: Size(48, 48)),
-            'assets/images/owl_light_512.png',
-          ),
-          onTap: () {
-            QuickAlert.show(
-              context: context,
-              type: QuickAlertType.info,
-              title: marker.infoWindow.title ?? 'Marker',
-              text: marker.infoWindow.snippet ?? 'No Snippet',
+    try {
+      final docs = await _markersRepository.loadAllMarkers(userId);
+      final fmMarkers =
+          docs.map((m) {
+            final lat = (m['latitude'] as num).toDouble();
+            final lng = (m['longitude'] as num).toDouble();
+            return Marker(
+              point: latlng.LatLng(lat, lng),
+              width: 40,
+              height: 40,
+              builder:
+                  (ctx) => const Icon(
+                    Icons.location_on,
+                    color: Colors.red,
+                    size: 36,
+                  ),
             );
-          },
-        ),
+          }).toList();
+      markers = fmMarkers;
+      notifyListeners();
+      return fmMarkers;
+    } catch (e) {
+      QuickAlert.show(
+        context: context,
+        type: QuickAlertType.error,
+        text: 'Erro ao carregar marcadores: ${e.toString()}',
+      );
+      return [];
+    }
+  }
+
+  Future<void> updateMarker(
+    String markerId,
+    String title,
+    String snippet,
+  ) async {
+    try {
+      await _markersRepository.updateMarker(
+        markerId,
+        title: title,
+        snippet: snippet,
+      );
+      notifyListeners();
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  Future<void> deleteMarker(
+    String markerId,
+    String userId,
+    BuildContext context,
+  ) async {
+    try {
+      await _markersRepository.deleteMarker(markerId);
+      await loadAllMarkers(userId, context);
+      QuickAlert.show(
+        context: context,
+        type: QuickAlertType.success,
+        text: 'Marcador excluído com sucesso',
+      );
+    } catch (e) {
+      QuickAlert.show(
+        context: context,
+        type: QuickAlertType.error,
+        text: 'Erro ao excluir marcador: ${e.toString()}',
       );
     }
-    return markers;
+  }
+
+  Future<List<Map<String, dynamic>>> searchByTag(String tag) async {
+    final normalized = tag.trim().toLowerCase();
+    if (normalized.isEmpty) return [];
+    return await _markersRepository.searchByTag(normalized);
   }
 }
