@@ -45,14 +45,66 @@ class _MapsScreenState extends State<MapsScreen> {
     loggedInUser = _userController.getCurrentUser();
     // carregar marcadores do backend e converter para flutter_map Marker
     _loadMarkers();
+    // define o centro inicial a partir da posição do dispositivo (não bloqueia a UI)
+    _setInitialPosition();
+  }
+
+  /// Obtém a posição atual e centraliza o mapa
+  Future<void> _setInitialPosition() async {
+    try {
+      final position = await _geolocatorController.determinePosition();
+      final center = latlng.LatLng(position.latitude, position.longitude);
+      setState(() {
+        _initialCenter = center;
+      });
+      // se o mapa já estiver inicializado, move o controller para a posição atual
+      try {
+        _mapController.move(center, _mapZoom);
+      } catch (_) {
+        // ignora se o controller ainda não estiver pronto
+      }
+    } catch (e) {
+      // opcional: mostrar erro ou manter o centro padrão
+      // QuickAlert.show(context: context, type: QuickAlertType.error, text: 'Não foi possível obter a posição: $e');
+    }
   }
 
   Future<void> _loadMarkers() async {
     final userId = _userController.getCurrentUser().uid;
-    // Assumindo que _markersController.loadUserMarkers retorne uma lista de objetos com lat/lng
     final saved = await _markersController.loadUserMarkers(userId);
-    // Se saved for Set<Marker> do google_maps, adapte o repository para retornar dados
-    // Aqui assumimos saved é List<Map<String,dynamic>> ou similar
+    setState(() {
+      _fmMarkers =
+          saved.map((m) {
+            final lat = (m['latitude'] as num).toDouble();
+            final lng = (m['longitude'] as num).toDouble();
+            return Marker(
+              point: latlng.LatLng(lat, lng),
+              width: 40,
+              height: 40,
+              // ao tocar no marcador, navega para a tela de marcadores
+              builder:
+                  (ctx) => GestureDetector(
+                    onTap: () {
+                      Navigator.pushNamed(
+                        context,
+                        MarkersScreen.id,
+                        arguments: m, // passa os dados do marcador para a tela
+                      );
+                    },
+                    child: const Icon(
+                      Icons.location_on,
+                      color: Colors.red,
+                      size: 36,
+                    ),
+                  ),
+            );
+          }).toList();
+    });
+  }
+
+  Future<void> _loadMarkersByTag(tag) async {
+    final userId = _userController.getCurrentUser().uid;
+    final saved = await _markersController.searchByTag(tag);
     setState(() {
       _fmMarkers =
           saved.map((m) {
@@ -271,6 +323,59 @@ class _MapsScreenState extends State<MapsScreen> {
                 _fmMarkers = await _markersController.loadAllMarkers(
                   loggedInUser.uid,
                   context,
+                );
+                setState(() {});
+              },
+            ),
+            IconButton(
+              icon: Icon(Icons.search),
+              tooltip: 'Search for tags',
+              onPressed: () async {
+                String tagsInput = ''; // comma-separated
+
+                QuickAlert.show(
+                  context: context,
+                  type: QuickAlertType.custom,
+                  barrierDismissible: true,
+                  confirmBtnText: 'Search',
+                  widget: Column(
+                    children: [
+                      TextFormField(
+                        decoration: const InputDecoration(
+                          hintText: 'Tags (ex: ave, mata, raro)',
+                        ),
+                        onChanged: (v) => tagsInput = v,
+                      ),
+                    ],
+                  ),
+                  onConfirmBtnTap: () async {
+                    final tags =
+                        tagsInput
+                            .split(',')
+                            .map((t) => t.trim().toLowerCase())
+                            .where((t) => t.isNotEmpty)
+                            .toSet()
+                            .toList();
+                    try {
+                      await _markersController.searchByTag(tagsInput);
+                    } catch (e) {
+                      await QuickAlert.show(
+                        context: context,
+                        type: QuickAlertType.error,
+                        text: 'Erro ao salvar: ${e.toString()}',
+                      );
+                      return;
+                    }
+
+                    Navigator.pop(context);
+                    await Future.delayed(const Duration(milliseconds: 500));
+                    await QuickAlert.show(
+                      context: context,
+                      type: QuickAlertType.success,
+                      text: "Tags encontradas",
+                    );
+                    await _loadMarkersByTag(tags); // recarrega para pegar tags
+                  },
                 );
                 setState(() {});
               },

@@ -18,10 +18,29 @@ class _MarkersScreenState extends State<MarkersScreen> {
   List<Map<String, dynamic>> _markers = [];
   bool _loading = false;
 
+  // se a tela recebeu um marcador via Navigator.arguments (tocar no marcador)
+  Map<String, dynamic>? _initialMarkerArg;
+  bool _showSingle = false;
+
   @override
   void initState() {
     super.initState();
-    _refresh();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_showSingle) _refresh();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialMarkerArg == null) {
+      final args = ModalRoute.of(context)?.settings.arguments;
+      if (args is Map<String, dynamic>) {
+        _initialMarkerArg = args;
+        _showSingle = true;
+        setState(() {}); // atualiza UI
+      }
+    }
   }
 
   Future<void> _refresh() async {
@@ -42,47 +61,79 @@ class _MarkersScreenState extends State<MarkersScreen> {
   }
 
   Future<void> _showEditDialog(Map<String, dynamic> doc) async {
-    String title = doc['title'] ?? '';
-    String snippet = doc['snippet'] ?? '';
+    String title = (doc['title'] ?? '') as String;
+    String snippet = (doc['snippet'] ?? '') as String;
+    String tagsJoined =
+        (doc['tags'] as List<dynamic>?)?.map((t) => t.toString()).join(', ') ??
+        '';
 
     await QuickAlert.show(
       context: context,
       type: QuickAlertType.custom,
       barrierDismissible: true,
+      title: 'Editar marcador',
       confirmBtnText: 'Atualizar',
-      cancelBtnText: 'Cancelar',
-      widget: Column(
-        children: [
-          TextFormField(
-            initialValue: title,
-            decoration: const InputDecoration(labelText: 'Título'),
-            onChanged: (v) => title = v,
-          ),
-          TextFormField(
-            initialValue: snippet,
-            decoration: const InputDecoration(labelText: 'Descrição'),
-            onChanged: (v) => snippet = v,
-          ),
-        ],
+      cancelBtnText: 'Apagar',
+      widget: SingleChildScrollView(
+        child: Column(
+          children: [
+            TextFormField(
+              initialValue: title,
+              decoration: const InputDecoration(labelText: 'Título'),
+              onChanged: (v) => title = v,
+            ),
+            TextFormField(
+              initialValue: snippet,
+              decoration: const InputDecoration(labelText: 'Descrição'),
+              onChanged: (v) => snippet = v,
+            ),
+            TextFormField(
+              initialValue: tagsJoined,
+              decoration: const InputDecoration(
+                labelText: 'Tags (separadas por vírgula)',
+              ),
+              onChanged: (v) => tagsJoined = v,
+            ),
+          ],
+        ),
       ),
       onConfirmBtnTap: () async {
-        if (title.trim().isEmpty) {
+        final id = doc['id'] as String?;
+        if (id == null) {
           await QuickAlert.show(
             context: context,
             type: QuickAlertType.error,
-            text: 'Título não pode ficar vazio',
+            text: 'Impossível atualizar: id do marcador ausente.',
           );
           return;
         }
+        final tags =
+            tagsJoined
+                .split(',')
+                .map((t) => t.trim().toLowerCase())
+                .where((t) => t.isNotEmpty)
+                .toSet()
+                .toList();
         try {
-          // assumindo que updateMarker existe no controller
           await _markersController.updateMarker(
-            doc['id'],
+            id,
             title.trim(),
             snippet.trim(),
+            tags,
           );
           Navigator.pop(context);
-          await _refresh();
+          if (_showSingle) {
+            // atualizar o argumento exibido
+            _initialMarkerArg = {
+              ...doc,
+              'title': title.trim(),
+              'snippet': snippet.trim(),
+              'tags': tags,
+            };
+            setState(() {});
+          } else {
+            await _refresh();
+          }
           await QuickAlert.show(
             context: context,
             type: QuickAlertType.success,
@@ -96,41 +147,134 @@ class _MarkersScreenState extends State<MarkersScreen> {
           );
         }
       },
+      onCancelBtnTap: () async {
+        // usa cancelar como apagar (com confirmação)
+        final id = doc['id'] as String?;
+        if (id == null) {
+          Navigator.pop(context);
+          return;
+        }
+        await QuickAlert.show(
+          context: context,
+          type: QuickAlertType.confirm,
+          title: 'Excluir marcador',
+          text: 'Deseja excluir "${doc['title'] ?? 'sem título'}"?',
+          onConfirmBtnTap: () async {
+            try {
+              await _markersController.deleteMarker(
+                id,
+                _userController.getCurrentUser().uid,
+                context,
+              );
+              Navigator.pop(context); // fecha confirmação
+              if (_showSingle) {
+                Navigator.pop(context); // volta ao mapa
+              } else {
+                await _refresh();
+              }
+              await QuickAlert.show(
+                context: context,
+                type: QuickAlertType.success,
+                text: 'Marcador excluído',
+              );
+            } catch (e) {
+              await QuickAlert.show(
+                context: context,
+                type: QuickAlertType.error,
+                text: e.toString(),
+              );
+            }
+          },
+        );
+      },
     );
   }
 
-  Future<void> _confirmDelete(Map<String, dynamic> doc) async {
-    await QuickAlert.show(
-      context: context,
-      type: QuickAlertType.confirm,
-      title: 'Excluir marcador',
-      text: 'Deseja excluir "${doc['title'] ?? 'sem título'}"?',
-      onConfirmBtnTap: () async {
-        try {
-          final id = doc['id'];
-          final lat = doc['latitude'];
-          final lng = doc['longitude'];
-          await _markersController.deleteMarker(id, lat, lng);
-          Navigator.pop(context);
-          await _refresh();
-          await QuickAlert.show(
-            context: context,
-            type: QuickAlertType.success,
-            text: 'Marcador excluído',
-          );
-        } catch (e) {
-          await QuickAlert.show(
-            context: context,
-            type: QuickAlertType.error,
-            text: e.toString(),
-          );
-        }
-      },
+  Widget _singleMarkerView(Map<String, dynamic> m) {
+    final title = (m['title'] as String?) ?? 'Sem título';
+    final snippet = (m['snippet'] as String?) ?? '';
+    final lat = (m['latitude'] as num?)?.toDouble();
+    final lng = (m['longitude'] as num?)?.toDouble();
+    final tags =
+        (m['tags'] as List<dynamic>?)?.map((t) => t.toString()).toList() ?? [];
+
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          Text(snippet),
+          const SizedBox(height: 12),
+          if (lat != null && lng != null)
+            Text(
+              'Coordenadas: ${lat.toStringAsFixed(6)}, ${lng.toStringAsFixed(6)}',
+            ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            children: tags.map((t) => Chip(label: Text('#$t'))).toList(),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              ElevatedButton.icon(
+                icon: const Icon(Icons.edit),
+                label: const Text('Editar'),
+                onPressed: () => _showEditDialog(m),
+              ),
+              const SizedBox(width: 12),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                icon: const Icon(Icons.delete),
+                label: const Text('Apagar'),
+                onPressed: () async {
+                  final id = m['id'] as String?;
+                  if (id == null) return;
+                  try {
+                    await _markersController.deleteMarker(
+                      id,
+                      _userController.getCurrentUser().uid,
+                      context,
+                    );
+                    Navigator.pop(context);
+                    await QuickAlert.show(
+                      context: context,
+                      type: QuickAlertType.success,
+                      text: 'Marcador excluído',
+                    );
+                  } catch (e) {
+                    await QuickAlert.show(
+                      context: context,
+                      type: QuickAlertType.error,
+                      text: e.toString(),
+                    );
+                  }
+                },
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    // modo single se o argumento foi passado; caso contrário lista completa
+    if (_showSingle && _initialMarkerArg != null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Detalhes do Marcador')),
+        body: SingleChildScrollView(
+          child: _singleMarkerView(_initialMarkerArg!),
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Meus Marcadores'),
@@ -167,14 +311,39 @@ class _MarkersScreenState extends State<MarkersScreen> {
                     final snippet = (m['snippet'] as String?) ?? '';
                     final lat = (m['latitude'] as num?)?.toDouble();
                     final lng = (m['longitude'] as num?)?.toDouble();
-                    final created =
-                        m['createdAt'] != null ? m['createdAt'].toString() : '';
+                    final tags =
+                        (m['tags'] as List<dynamic>?)
+                            ?.map((t) => t.toString())
+                            .toList() ??
+                        [];
 
                     return ListTile(
                       leading: const Icon(Icons.location_on, color: Colors.red),
                       title: Text(title),
-                      subtitle: Text(
-                        '$snippet\n${lat?.toStringAsFixed(6) ?? '-'}, ${lng?.toStringAsFixed(6) ?? '-'}',
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(snippet),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            children:
+                                tags
+                                    .map(
+                                      (t) => Chip(
+                                        label: Text(
+                                          '#$t',
+                                          style: const TextStyle(fontSize: 12),
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '${lat?.toStringAsFixed(6) ?? '-'}, ${lng?.toStringAsFixed(6) ?? '-'}',
+                          ),
+                        ],
                       ),
                       isThreeLine: true,
                       trailing: Row(
@@ -186,12 +355,48 @@ class _MarkersScreenState extends State<MarkersScreen> {
                           ),
                           IconButton(
                             icon: const Icon(Icons.delete),
-                            onPressed: () => _confirmDelete(m),
+                            onPressed: () async {
+                              final id = m['id'] as String?;
+                              if (id == null) return;
+                              await QuickAlert.show(
+                                context: context,
+                                type: QuickAlertType.confirm,
+                                title: 'Excluir marcador',
+                                text:
+                                    'Deseja excluir "${m['title'] ?? 'sem título'}"?',
+                                onConfirmBtnTap: () async {
+                                  try {
+                                    await _markersController.deleteMarker(
+                                      id,
+                                      _userController.getCurrentUser().uid,
+                                      context,
+                                    );
+                                    Navigator.pop(context);
+                                    await _refresh();
+                                    await QuickAlert.show(
+                                      context: context,
+                                      type: QuickAlertType.success,
+                                      text: 'Marcador excluído',
+                                    );
+                                  } catch (e) {
+                                    await QuickAlert.show(
+                                      context: context,
+                                      type: QuickAlertType.error,
+                                      text: e.toString(),
+                                    );
+                                  }
+                                },
+                              );
+                            },
                           ),
                         ],
                       ),
                       onTap: () {
-                        // opcional: navegar de volta para o mapa e centralizar (implemente se quiser)
+                        Navigator.pushNamed(
+                          context,
+                          MarkersScreen.id,
+                          arguments: m,
+                        );
                       },
                       onLongPress: () => _showEditDialog(m),
                     );

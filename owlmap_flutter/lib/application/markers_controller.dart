@@ -72,13 +72,10 @@ class MarkersController extends ChangeNotifier {
     String markerId,
     String title,
     String snippet,
+    List<String>? tags,
   ) async {
     try {
-      await _markersRepository.updateMarker(
-        markerId,
-        title: title,
-        snippet: snippet,
-      );
+      await _markersRepository.updateMarker(markerId, title, snippet, tags);
       notifyListeners();
     } catch (e) {
       rethrow;

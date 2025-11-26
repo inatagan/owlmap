@@ -50,7 +50,12 @@ class MarkersRepository {
     }).toList();
   }
 
-  Future<void> updateMarker(String id, {String? title, String? snippet}) async {
+  Future<void> updateMarker(
+    String id,
+    String? title,
+    String? snippet,
+    List<String>? tags,
+  ) async {
     if (id.isEmpty) return;
 
     final Map<String, dynamic> updates = {};

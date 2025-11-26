@@ -148,6 +148,27 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                   // });
                 },
               ),
+              RoundedButton(
+                color: Colors.lightGreen,
+                title: 'Privacy Policy',
+                onPressed: () async {
+                  try {
+                    QuickAlert.show(
+                      context: context,
+                      type: QuickAlertType.info,
+                      text:
+                          'Para a versão completa e juridicamente vinculante da Política de Privacidade, contate privacy@owlmap.app ou abra uma issue no repositório.',
+                      confirmBtnText: 'OK',
+                    );
+                    _focusNode.requestFocus();
+                  } catch (e) {
+                    print(e);
+                  }
+                  // setState(() {
+                  //   name = _auth.currentUser?.displayName ?? '';
+                  // });
+                },
+              ),
             ],
           ),
         ),

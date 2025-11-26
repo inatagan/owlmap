@@ -7,6 +7,7 @@ import 'presentation/registration_screen.dart';
 import 'presentation/maps_screen.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
+import 'package:owlmap/presentation/markers_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -36,6 +37,7 @@ class OwlMap extends StatelessWidget {
         RegistrationScreen.id: (context) => RegistrationScreen(),
         MapsScreen.id: (context) => MapsScreen(),
         UserProfileScreen.id: (context) => UserProfileScreen(),
+        MarkersScreen.id: (context) => const MarkersScreen(),
       },
     );
   }
